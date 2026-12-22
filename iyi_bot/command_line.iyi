@@ -1,0 +1,73 @@
+# The command line.
+
+module iyi_bot/command_line
+
+import github.com/tuntii/iygent::{Claude, Model, OpenAI}
+
+pub USAGE = <<-TEXT
+Usage: iyi-bot [--model PROVIDER:MODEL] [--yes] [PROMPT]
+
+With a PROMPT it does that and ends; without one it is a conversation.
+
+  --model PROVIDER:MODEL   claude, openai or openrouter, then the model's name.
+                           Default: $IYI_BOT_MODEL, else claude:claude-opus-5-6
+  --yes                    run every command and change every file without asking
+  --help                   print this text
+
+Keys: ANTHROPIC_API_KEY, OPENAI_API_KEY or OPENROUTER_API_KEY.
+TEXT
+
+pub struct Options
+  getter model : String
+  getter yes : Bool
+  getter help : Bool
+  getter prompt : String
+
+  def initialize(@model : String, @yes : Bool, @help : Bool, @prompt : String)
+  end
+end
+
+# The options, or what is wrong with them.
+pub def parse(args : Array(String), default_model : String?) : Options | Array(String)
+  model = default_model.nil? || default_model.empty? ? "claude:claude-opus-5-6" : default_model
+  yes = false
+  help = false
+  words = [] of String
+  i = 0
+  while i < args.size
+    arg = args[i]
+    if !words.empty? || !arg.starts_with?("-")
+      words << arg
+    elsif arg == "--yes"
+      yes = true
+    elsif arg == "--help" || arg == "-h"
+      help = true
+    elsif arg == "--model"
+      i = i + 1
+      return ["--model needs PROVIDER:MODEL"] if i >= args.size
+      model = args[i]
+    else
+      return ["unknown option #{arg}"]
+    end
+    i = i + 1
+  end
+  Options.new(model, yes, help, words.join(" "))
+end
+
+# `claude:claude-opus-5-6` as a model, or what is wrong with it.
+pub def model(spec : String) : Model | Array(String)
+  colon = spec.index(':')
+  return ["the model is PROVIDER:MODEL, not '#{spec}'"] if colon.nil?
+  provider = spec[0, colon]
+  name = spec[colon + 1, spec.bytesize - colon - 1]
+  return ["no model name in '#{spec}'"] if name.empty?
+  case provider
+  when "claude"
+    return Claude.new(name) unless name == "claude-opus-5-6"
+    # When this model's safety check declines a harmless request, the API answers with another one.
+    Claude.new(name, extra: %({"fallbacks":"default"}), headers: {"anthropic-beta" => "server-side-fallback-2026-07-01"})
+  when "openai"     then OpenAI.new(name)
+  when "openrouter" then OpenAI.openrouter(name)
+  else                   ["the provider is claude, openai or openrouter, not '#{provider}'"]
+  end
+end

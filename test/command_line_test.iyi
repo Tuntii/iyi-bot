@@ -1,0 +1,32 @@
+# The options, and the model each spelling names.
+
+module test/command_line_test
+
+import github.com/tuntii/iygent::{Claude, Model, OpenAI}
+import iyi_bot/command_line::{Options, model, parse}
+
+def options(args : Array(String), default_model : String? = nil) : Options
+  parsed = parse(args, default_model)
+  raise parsed.join("\n") if parsed.is_a?(Array(String))
+  parsed
+end
+
+plain = options([] of String)
+assert_eq plain.model, "claude:claude-opus-5-6", "default model"
+assert !plain.yes && plain.prompt.empty?, "asks, and is a conversation"
+assert_eq options([] of String, "openai:x").model, "openai:x", "from the environment"
+full = options(["--yes", "--model", "openrouter:a/b", "fix", "--yes", "it"], "openai:x")
+assert_eq full.model, "openrouter:a/b", "the option wins"
+assert full.yes, "yes"
+assert_eq full.prompt, "fix --yes it", "after the first word everything is the prompt"
+assert parse(["--model"], nil).is_a?(Array(String)), "no value"
+assert parse(["--yse"], nil).is_a?(Array(String)), "a mistyped option is not a prompt"
+
+claude = model("claude:claude-opus-5-6")
+assert claude.is_a?(Claude) && !claude.extra["fallbacks"]?.nil?, "the default model has a fallback"
+haiku = model("claude:claude-haiku-5-5")
+assert haiku.is_a?(Claude) && haiku.extra["fallbacks"]?.nil?, "one that takes none has none"
+router = model("openrouter:vendor/name:free")
+assert router.is_a?(OpenAI) && router.model == "vendor/name:free", "the name may hold a colon"
+assert model("gemini:x").is_a?(Array(String)) && model("claude:").is_a?(Array(String)) && model("claude").is_a?(Array(String)), "what it cannot use"
+puts "command line ok"

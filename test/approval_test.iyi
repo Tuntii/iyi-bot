@@ -1,0 +1,59 @@
+# What is asked about, what is not, and that a prompt shows what will really run.
+
+module test/approval_test
+
+import std/dir::{Dir}
+import std/file::{File}
+import std/file_utils::{FileUtils}
+import std/json::{JSON}
+import std/process::{Process}
+import github.com/tuntii/iygent::{ToolCall}
+import iyi_bot/approval::{Guard, inside?, visible}
+
+root = Dir.tempdir + "/iyi-bot-guard-test-#{Process.pid}"
+Dir.mkdir(root)
+Dir.mkdir(root + "/work")
+defer {FileUtils.rm_rf(root)}
+File.write(root + "/secret.txt", "x")
+File.write(root + "/work/a.txt", "x")
+work = root + "/work"
+
+shown = [] of String
+asked = 0
+reply : String? = "n"
+guard = Guard.new(false, work, ->(line : String) : Nil { shown << line; nil }, -> : String? { asked = asked + 1; reply })
+check = ->(name : String, args : String) : String? { guard.check(ToolCall.new("1", name, args)) }
+
+assert check.call("read_file", %({"path":"a.txt"})).nil?, "a file in the directory is free"
+assert check.call("delegate", %({"task":"x"})).nil?, "so is a helper"
+assert_eq asked, 0, "nothing was asked"
+assert !check.call("read_file", %({"path":"../secret.txt"})).nil?, "a file outside is asked about"
+assert !check.call("read_file", %({"path":#{JSON.to_json(root + "/secret.txt")}})).nil?, "by its full path too"
+assert !check.call("write_file", %({"path":"a.txt","content":"y"})).nil?, "a write"
+assert !check.call("shell", %({"command":"ls"})).nil?, "a command"
+assert_eq asked, 4, "each was asked"
+reply = nil
+assert !check.call("shell", %({"command":"ls"})).nil?, "nobody to ask is a no"
+reply = "y\n"
+assert check.call("shell", %({"command":"ls"})).nil?, "yes"
+reply = "a\n"
+assert check.call("shell", %({"command":"ls"})).nil?, "always"
+reply = "n"
+assert check.call("shell", %({"command":"rm"})).nil?, "always holds"
+assert !check.call("write_file", %({"path":"a.txt","content":"y"})).nil?, "for that tool alone"
+
+assert inside?("new.txt", work), "a file not made yet"
+assert !inside?("../work2/a.txt", work), "a neighbour with the same start"
+assert !inside?("//server/share/a.txt", work), "another machine"
+{% unless flag?(:win32) %}
+  File.symlink(root + "/secret.txt", work + "/inner")
+  File.symlink(work + "/a.txt", root + "/outer")
+  assert !inside?("inner", work), "a link that leads out"
+  assert !inside?("../outer", work), "a path outside is not followed to see where it leads"
+{% end %}
+
+check.call("shell", %({"command":"rm x\\u001b[2K\\rls\\u202e"}))
+last = shown[shown.size - 1]
+assert last.includes?("rm x\\x1b[2K\\x0dls\\u202e"), "control characters are spelled out: #{last.inspect}"
+assert_eq visible("ağaç\n\tdal"), "ağaç\n\tdal", "ordinary text is left alone"
+puts "guard ok"

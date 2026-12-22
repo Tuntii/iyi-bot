@@ -1,0 +1,95 @@
+# Asks the person at the terminal before the bot runs a command, changes a file, or reads one
+# outside the directory it was started in.
+
+module iyi_bot/approval
+
+import std/dir::{Dir}
+import std/file::{File}
+import std/json::{Any}
+import std/path::{Path}
+import github.com/tuntii/iygent::{ToolCall}
+
+# *text* with control characters spelled out, so that what the model wrote cannot repaint the
+# terminal and show another command than the one that runs.
+pub def visible(text : String) : String
+  String.build do |shown|
+    text.each_char do |char|
+      code = char.ord
+      if (code < 32 && char != '\n' && char != '\t') || (code >= 127 && code < 160)
+        shown << "\\x" << (code < 16 ? "0" : "") << code.to_s(16)
+      elsif (code >= 0x202A && code <= 0x202E) || (code >= 0x2066 && code <= 0x2069)
+        # Marks that make a line read in another order than it runs.
+        shown << "\\u" << code.to_s(16)
+      else
+        shown << char
+      end
+    end
+  end
+end
+
+# Whether *path*, its links followed, is in *root*. The text is looked at first: on Windows, touching
+# a path such as `\\server\share` already signs in to that server.
+pub def inside?(path : String, root : String) : Bool
+  full = Path.new(path).expand(root).normalize.to_s
+  return false unless under?(full, root)
+  !File.exists?(full) || under?(File.real_path(full), File.real_path(root))
+end
+
+private def under?(full : String, root : String) : Bool
+  way = Path.new(full).relative_to?(root)
+  !way.nil? && way.parts[0]? != ".."
+end
+
+pub class Guard
+  @yes : Bool
+  @root : String
+  @show : Proc(String, Nil)
+  @answer : Proc(String?)
+  @always : Array(String) = [] of String
+
+  # *show* prints a line, *answer* reads one, nil when there is nobody to ask.
+  def initialize(@yes : Bool, @root : String, @show : Proc(String, Nil), @answer : Proc(String?))
+  end
+
+  # nil to let *call* run, or what to tell the model instead.
+  def check(call : ToolCall) : String?
+    @show.call("\n[#{visible(call.name)}] #{visible(describe(call))}")
+    return nil if @yes || free?(call) || @always.includes?(call.name)
+    @show.call("Allow? y = yes, n = no, a = always allow #{visible(call.name)}")
+    case (@answer.call || "").strip
+    when "y", "Y" then nil
+    when "a", "A"
+      @always << call.name
+      nil
+    else "the user did not allow this; ask what they want instead of trying another way"
+    end
+  end
+
+  # Handing work to a helper changes nothing by itself: the helper's own calls come through here.
+  private def free?(call : ToolCall) : Bool
+    return true if call.name == "delegate"
+    return false unless call.name == "read_file"
+    path = field(call, "path")
+    path.nil? ? true : inside?(path, @root)
+  end
+
+  private def field(call : ToolCall, name : String) : String?
+    args = call.args
+    return nil if args.nil?
+    fields = args.as_h?
+    value = fields.nil? ? nil : fields[name]?
+    value.nil? ? nil : value.as_s?
+  end
+
+  private def describe(call : ToolCall) : String
+    path = field(call, "path") || ""
+    case call.name
+    when "shell"      then field(call, "command") || call.text
+    when "read_file"  then path
+    when "write_file" then "#{path}\n#{field(call, "content") || ""}"
+    when "edit_file"  then "#{path}\n- #{(field(call, "old") || "").lines.join("\n- ")}\n+ #{(field(call, "new_text") || "").lines.join("\n+ ")}"
+    when "delegate"   then field(call, "task") || call.text
+    else                   call.text
+    end
+  end
+end

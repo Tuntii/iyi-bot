@@ -1,0 +1,60 @@
+# The built program from start to end, against a provider that answers from a script.
+
+module test/program_test
+
+import std/dir::{Dir}
+import std/file::{File}
+import std/file_utils::{FileUtils}
+import std/process::{Process, ProcessResult}
+import github.com/tuntii/iygent/iygent/testing::{Fake, asks, said, with_fake}
+
+def start(program : String, dir : String, fake : Fake, args : Array(String), input : String) : ProcessResult
+  env = {"OPENAI_API_KEY" => "test", "OPENAI_BASE_URL" => fake.url, "IYI_BOT_MODEL" => "openai:any"} of String => String?
+  result = Process.run(program, args, input: input, chdir: dir, env: env)
+  raise "it did not start: #{result.inspect}" unless result.is_a?(ProcessResult)
+  result
+end
+
+root = Dir.tempdir + "/iyi-bot-program-test-#{Process.pid}"
+Dir.mkdir(root)
+defer {FileUtils.rm_rf(root)}
+program = root + {{ flag?(:win32) ? "/iyi-bot.exe" : "/iyi-bot" }}
+built = Process.run("iyi", ["build", "iyi_bot.iyi", "-o", program])
+raise "it does not build: #{built.is_a?(ProcessResult) ? built.stdout + built.stderr : built.inspect}" unless built.is_a?(ProcessResult) && built.success?
+
+write = %({"path":"note.txt","content":"merhaba"})
+
+with_fake([asks("write_file", [write]), said("Yazdım, ağam.")]) do |fake|
+  result = start(program, root, fake, ["not", "al"], "y\n")
+  assert_eq result.exit_code, 0, "one request: #{result.stderr}"
+  assert result.stdout.includes?("Allow?") && result.stdout.includes?("Yazdım, ağam."), "asked, then answered"
+  assert_eq File.read(root + "/note.txt"), "merhaba", "the file"
+  assert_eq fake.bodies[0]["messages"][1]["content"].as_s, "not al", "the prompt"
+end
+File.delete(root + "/note.txt")
+
+with_fake([asks("write_file", [write]), said("Peki.")]) do |fake|
+  assert_eq start(program, root, fake, ["not", "al"], "").exit_code, 0, "nobody at the keyboard"
+  assert !File.exists?(root + "/note.txt"), "nothing was written"
+  assert fake.bodies[1]["messages"][3]["content"].as_s.includes?("did not allow"), "the model was told"
+end
+
+with_fake([said("bir"), said("iki")]) do |fake|
+  result = start(program, root, fake, [] of String, "ilk\nsonra\n\n")
+  assert_eq result.exit_code, 0, "a conversation: #{result.stderr}"
+  assert_eq fake.bodies[1]["messages"].size, 4, "the second request remembers the first"
+end
+
+# A helper's calls are asked about too.
+with_fake([asks("delegate", [%({"task":"yaz"})]), asks("write_file", [write]), said("olmadı"), said("Bitti.")]) do |fake|
+  result = start(program, root, fake, ["yaptır"], "n\n")
+  assert_eq result.exit_code, 0, "delegate: #{result.stderr}"
+  assert !File.exists?(root + "/note.txt"), "the helper was refused"
+end
+
+with_fake([] of ::Iygent::Testing::Answer) do |fake|
+  result = start(program, root, fake, ["--model", "nobody:x", "hi"], "")
+  assert_eq result.exit_code, 2, "a wrong model"
+  assert_eq fake.bodies.size, 0, "nothing was sent"
+end
+puts "program ok"

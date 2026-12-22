@@ -1,0 +1,140 @@
+# What the bot can do on this machine. Who decides whether it may is `iyi_bot/approval`.
+
+module iyi_bot/tools
+
+import std/file::{File, IOError}
+import std/process::{Process, ProcessResult, ProcessError}
+import std/text
+import github.com/tuntii/iygent::{Param, Tool, ToolError, tool}
+
+LIMIT = 30_000
+
+# The start and the end of *text* when it is over *limit* bytes, too long to hand to the model.
+pub def shorten(text : String, limit : Int32 = LIMIT) : String
+  return text if text.bytesize <= limit
+  head = boundary(text, limit // 2)
+  tail = boundary(text, text.bytesize - limit // 2)
+  "#{text[0, head]}\n... #{tail - head} bytes left out ...\n#{text[tail, text.bytesize - tail]}"
+end
+
+# The first place at or after byte *at* where a character begins: strings are cut by bytes.
+private def boundary(text : String, at : Int32) : Int32
+  while at < text.bytesize && (text[at].ord & 0xC0) == 0x80
+    at = at + 1
+  end
+  at
+end
+
+# A command must not read the keys this program runs on.
+KEYS = {
+  "ANTHROPIC_API_KEY"    => nil,
+  "ANTHROPIC_AUTH_TOKEN" => nil,
+  "OPENAI_API_KEY"       => nil,
+  "OPENROUTER_API_KEY"   => nil,
+} of String => String?
+
+# shortcut: a timeout ends the shell and not what it started, use a job object or a process group
+# when a leftover child is a problem.
+pub struct Shell
+  @[Param({{ flag?(:win32) ? "A Windows PowerShell command" : "A sh command" }})]
+  getter command : String
+  @[Param("Seconds to wait before it is ended; 120 when left out, 1800 at most")]
+  getter timeout : Int32?
+
+  def call : String | ToolError
+    seconds = (timeout || 120).clamp(1, 1800)
+    finished = Channel(ProcessResult | ProcessError | Cancelled).new(1)
+    # Leaving the block cancels a command that is still running, and that ends it.
+    group do |g|
+      g.spawn { finished.send(run); nil }
+      select
+      when done = finished.receive
+        return report(done)
+      when timeout(seconds * 1000)
+        return ToolError.new("ended after #{seconds} s without finishing")
+      end
+    end
+    ToolError.new("cancelled")
+  end
+
+  private def report(done : ProcessResult | ProcessError | Cancelled | ChannelClosed) : String | ToolError
+    case done
+    in ProcessResult            then "exit code #{done.exit_code}\n#{shorten(done.stdout + done.stderr)}"
+    in ProcessError             then ToolError.new(done.message)
+    in Cancelled, ChannelClosed then ToolError.new("cancelled")
+    end
+  end
+
+  private def run : ProcessResult | ProcessError | Cancelled
+    {% if flag?(:win32) %}
+      utf8 = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; "
+      Process.run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", utf8 + command], env: KEYS)
+    {% else %}
+      Process.run("/bin/sh", ["-c", command], env: KEYS)
+    {% end %}
+  end
+
+  derive tool
+end
+
+pub struct ReadFile
+  getter path : String
+
+  def call : String | ToolError
+    text = File.read?(path)
+    text.is_a?(IOError) ? ToolError.new(text.message) : shorten(text, 100_000)
+  end
+
+  derive tool
+end
+
+pub struct WriteFile
+  getter path : String
+  @[Param("The whole new content")]
+  getter content : String
+
+  def call : String | ToolError
+    problem = File.write?(path, content)
+    problem.is_a?(IOError) ? ToolError.new(problem.message) : "wrote #{path}"
+  end
+
+  derive tool
+end
+
+pub struct EditFile
+  getter path : String
+  @[Param("Text to replace, exactly as it is in the file; it must be there once")]
+  getter old : String
+  @[Param("What to put in its place")]
+  getter new_text : String
+
+  def call : String | ToolError
+    text = File.read?(path)
+    return ToolError.new(text.message) if text.is_a?(IOError)
+    return ToolError.new("'old' is empty") if old.empty?
+    from = old
+    to = new_text
+    # The model writes \n; a file with Windows line ends keeps them.
+    if text.includes?("\r\n") && !old.includes?("\r\n")
+      from = from.gsub("\n", "\r\n")
+      to = to.gsub("\n", "\r\n")
+    end
+    at = text.index(from)
+    return ToolError.new("'old' is not in #{path}") if at.nil?
+    return ToolError.new("'old' is in #{path} more than once; take in more around it") if text.index(from, at + 1)
+    after = at + from.bytesize
+    problem = File.write?(path, text[0, at] + to + text[after, text.bytesize - after])
+    problem.is_a?(IOError) ? ToolError.new(problem.message) : "changed #{path}"
+  end
+
+  derive tool
+end
+
+pub def all : Array(Tool)
+  [
+    Shell.tool("shell", "Runs a command in the working directory and answers its exit code and output."),
+    ReadFile.tool("read_file", "Reads a text file."),
+    WriteFile.tool("write_file", "Creates a file or replaces all of it. Its directory must exist."),
+    EditFile.tool("edit_file", "Replaces one piece of a file. Prefer it to write_file for a file that exists."),
+  ]
+end

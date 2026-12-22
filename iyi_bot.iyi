@@ -1,0 +1,49 @@
+# iyi-bot: an agent for your terminal, on your own API key.
+
+module iyi_bot
+
+import std/dir::{Dir}
+import github.com/tuntii/iygent::{Agent, ModelError}
+import iyi_bot/bot::{bot}
+import iyi_bot/approval::{Guard, visible}
+import iyi_bot/command_line::{USAGE, Options, model, parse}
+
+def fail(message : String) : NoReturn
+  STDERR.puts "iyi-bot: #{message}"
+  exit 2
+end
+
+# One request, its answer printed as it comes. False when it failed.
+def answer(agent : Agent, prompt : String) : Bool
+  result = agent.run(prompt) { |text| print visible(text) }
+  puts ""
+  return true unless result.is_a?(ModelError)
+  STDERR.puts "iyi-bot: #{result.kind}: #{visible(result.message)}"
+  false
+end
+
+options = parse(Program.args, Program.env("IYI_BOT_MODEL"))
+fail(options.join("\n") + "\n\n" + USAGE) if options.is_a?(Array(String))
+if options.help
+  puts USAGE
+  exit 0
+end
+chosen = model(options.model)
+fail(chosen.join("\n")) if chosen.is_a?(Array(String))
+
+root = Dir.current
+guard = Guard.new(options.yes, root, ->(line : String) : Nil { puts line }, -> : String? { STDIN.gets })
+agent = bot(chosen, root, guard)
+
+unless options.prompt.empty?
+  exit(answer(agent, options.prompt) ? 0 : 1)
+end
+
+puts "iyi-bot, #{options.model}. An empty line or Ctrl-C ends."
+while true
+  print "\n> "
+  line = STDIN.gets
+  break if line.nil? || line.strip.empty?
+  answer(agent, line.strip)
+  puts "(#{agent.usage.input} tokens in, #{agent.usage.cached} of them cached, #{agent.usage.output} out)"
+end

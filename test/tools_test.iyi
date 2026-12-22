@@ -1,0 +1,48 @@
+# The tools against real files and real commands, in a directory of their own.
+
+module test/tools_test
+
+import std/dir::{Dir}
+import std/file::{File}
+import std/file_utils::{FileUtils}
+import std/json::{JSON, Any}
+import std/process::{Process}
+import std/time::{Time}
+import github.com/tuntii/iygent::{ToolError}
+import iyi_bot/tools::{all, shorten}
+
+def use(name : String, args : Hash(String, String | Int32)) : String
+  fields = {} of String => Any
+  args.each { |key, value| fields[key] = value.is_a?(String) ? Any.new(value) : Any.new(value) }
+  tool = all.find { |one| one.name == name }
+  raise "no tool #{name}" if tool.nil?
+  result = tool.run(Any.new(fields))
+  result.is_a?(ToolError) ? "error: " + result.message : result
+end
+
+root = Dir.tempdir + "/iyi-bot-tools-test-#{Process.pid}"
+Dir.mkdir(root)
+defer {FileUtils.rm_rf(root)}
+file = root + "/şiir.txt"
+
+assert_eq use("write_file", {"path" => file, "content" => "ağaç\r\nçiçek\r\nağaç dalı\r\n"}), "wrote #{file}", "write"
+assert_eq use("edit_file", {"path" => file, "old" => "çiçek\nağaç", "new_text" => "gül\nığdır"}), "changed #{file}", "edit over a Windows line end"
+assert_eq use("read_file", {"path" => file}), "ağaç\r\ngül\r\nığdır dalı\r\n", "the rest is untouched, letters whole"
+assert use("edit_file", {"path" => file, "old" => "yok", "new_text" => "x"}).includes?("is not in"), "absent"
+assert use("edit_file", {"path" => file, "old" => "\n", "new_text" => "x"}).includes?("more than once"), "ambiguous"
+assert use("edit_file", {"path" => file, "old" => "", "new_text" => "x"}).includes?("empty"), "empty"
+assert_eq File.read(file), "ağaç\r\ngül\r\nığdır dalı\r\n", "a refused edit writes nothing"
+assert use("read_file", {"path" => root + "/none"}).starts_with?("error: "), "a missing file is an error"
+
+# 51 bytes from each end would fall inside a letter of two bytes.
+assert_eq shorten("ş" * 1000, 102), "#{"ş" * 26}\n... 1898 bytes left out ...\n#{"ş" * 25}", "cut between letters"
+assert_eq shorten("kısa", 101), "kısa", "short text is left alone"
+
+assert_eq use("shell", {"command" => "echo merhaba-ığüşöç"}).strip.lines.map(&.strip), ["exit code 0", "merhaba-ığüşöç"], "output, with its letters"
+assert use("shell", {"command" => "exit 3"}).starts_with?("exit code 3"), "exit code"
+env_check = {{ flag?(:win32) ? "echo \"[$env:OPENROUTER_API_KEY]\"" : "echo \"[$OPENROUTER_API_KEY]\"" }}
+assert use("shell", {"command" => env_check}).includes?("[]"), "a command does not see the keys"
+started = Time.monotonic
+assert_eq use("shell", {"command" => {{ flag?(:win32) ? "Start-Sleep 20" : "sleep 20" }}, "timeout" => 1}), "error: ended after 1 s without finishing", "timeout"
+assert (Time.monotonic - started).total_seconds < 10, "it did not wait for the command"
+puts "tools ok"
