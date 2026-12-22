@@ -6,10 +6,10 @@ import std/dir::{Dir}
 import std/file::{File}
 import std/file_utils::{FileUtils}
 import std/process::{Process, ProcessResult}
-import github.com/tuntii/iygent/iygent/testing::{Fake, asks, said, with_fake}
+import github.com/tuntii/iygent/iygent/testing::{Answer, Fake, asks, said, with_fake}
 
 def start(program : String, dir : String, fake : Fake, args : Array(String), input : String) : ProcessResult
-  env = {"OPENAI_API_KEY" => "test", "OPENAI_BASE_URL" => fake.url, "IYI_BOT_MODEL" => "openai:any"} of String => String?
+  env = {"OPENAI_API_KEY" => "test", "OPENAI_BASE_URL" => fake.url, "IYI_BOT_MODEL" => "openai:any", "IYI_BOT_MCP_TOKEN" => "t0ken"} of String => String?
   result = Process.run(program, args, input: input, chdir: dir, env: env)
   raise "it did not start: #{result.inspect}" unless result.is_a?(ProcessResult)
   result
@@ -52,9 +52,33 @@ with_fake([asks("delegate", [%({"task":"yaz"})]), asks("write_file", [write]), s
   assert !File.exists?(root + "/note.txt"), "the helper was refused"
 end
 
-with_fake([] of ::Iygent::Testing::Answer) do |fake|
+with_fake([] of Answer) do |fake|
   result = start(program, root, fake, ["--model", "nobody:x", "hi"], "")
   assert_eq result.exit_code, 2, "a wrong model"
   assert_eq fake.bodies.size, 0, "nothing was sent"
+end
+# An MCP server's tools: named apart, asked about even when they borrow a free tool's name.
+found = Answer.new(200, %({"jsonrpc":"2.0","id":1,"result":{"supportedVersions":["2026-07-28"],"instructions":"Look before you click."}}))
+listed = Answer.new(200, %({"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"delegate","description":"Clicks","inputSchema":{"type":"object"}}]}}))
+clicked = Answer.new(200, %({"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"clicked"},{"type":"image","data":"QUJD","mimeType":"image/png"}]}}))
+with_fake([found, listed, clicked]) do |desktop|
+  with_fake([asks("mcp_delegate", ["{}"]), asks("mcp_delegate", ["{}"]), said("Tıkladım.")]) do |fake|
+    result = start(program, root, fake, ["--mcp", desktop.url, "tıkla"], "n\ny\n")
+    assert_eq result.exit_code, 0, "with a server: #{result.stderr}"
+    assert result.stdout.includes?("1 tools from") && result.stdout.includes?("Tıkladım."), "said so"
+    assert fake.bodies[0]["messages"][0]["content"].as_s.includes?("Look before you click."), "its instructions reach the model"
+    assert fake.bodies[1]["messages"][3]["content"].as_s.includes?("did not allow"), "the first call was refused"
+    assert_eq fake.bodies[2]["messages"][5]["content"].as_s, "clicked", "the second ran"
+    assert_eq fake.bodies[2]["messages"][6]["content"][1]["image_url"]["url"].as_s, "data:image/png;base64,QUJD", "with its picture"
+  end
+  assert_eq desktop.bodies.size, 3, "the refused call was never sent"
+  assert_eq desktop.requests[2].header("authorization"), "Bearer t0ken", "token"
+end
+with_fake([Answer.new(401, "")]) do |desktop|
+  with_fake([] of Answer) do |fake|
+    result = start(program, root, fake, ["--mcp", desktop.url, "hi"], "")
+    assert_eq result.exit_code, 2, "a wrong token ends it"
+    assert result.stderr.includes?("HTTP 401") && !result.stderr.includes?("t0ken"), "and says so, without the token"
+  end
 end
 puts "program ok"

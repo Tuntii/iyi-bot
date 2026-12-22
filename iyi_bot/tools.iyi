@@ -31,6 +31,7 @@ KEYS = {
   "ANTHROPIC_AUTH_TOKEN" => nil,
   "OPENAI_API_KEY"       => nil,
   "OPENROUTER_API_KEY"   => nil,
+  "IYI_BOT_MCP_TOKEN"    => nil,
 } of String => String?
 
 # shortcut: a timeout ends the shell and not what it started, use a job object or a process group

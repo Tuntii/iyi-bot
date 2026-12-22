@@ -3,8 +3,8 @@
 module iyi_bot
 
 import std/dir::{Dir}
-import github.com/tuntii/iygent::{Agent, ModelError}
-import iyi_bot/bot::{bot}
+import github.com/tuntii/iygent::{Agent, McpError, McpServer, ModelError}
+import iyi_bot/bot::{MCP, bot}
 import iyi_bot/approval::{Guard, visible}
 import iyi_bot/command_line::{USAGE, Options, model, parse}
 
@@ -22,6 +22,18 @@ def answer(agent : Agent, prompt : String) : Bool
   false
 end
 
+# The server at *url* with its tools, or the end of the program.
+def connect(url : String) : McpServer
+  token = Program.env("IYI_BOT_MCP_TOKEN") || ""
+  headers = {} of String => String
+  headers["Authorization"] = "Bearer #{token}" unless token.empty?
+  server = McpServer.connect(url, headers, MCP)
+  fail("#{url}: #{visible(server.message)}") if server.is_a?(McpError)
+  puts "#{server.tools.size} tools from #{url}"
+  server.skipped.each { |reason| puts "left out #{visible(reason)}" }
+  server
+end
+
 options = parse(Program.args, Program.env("IYI_BOT_MODEL"))
 fail(options.join("\n") + "\n\n" + USAGE) if options.is_a?(Array(String))
 if options.help
@@ -33,10 +45,16 @@ fail(chosen.join("\n")) if chosen.is_a?(Array(String))
 
 root = Dir.current
 guard = Guard.new(options.yes, root, ->(line : String) : Nil { puts line }, -> : String? { STDIN.gets })
-agent = bot(chosen, root, guard)
+server : McpServer? = nil
+if url = options.mcp
+  server = connect(url)
+end
+agent = bot(chosen, root, guard, server)
 
 unless options.prompt.empty?
-  exit(answer(agent, options.prompt) ? 0 : 1)
+  done = answer(agent, options.prompt)
+  server.close if server
+  exit(done ? 0 : 1)
 end
 
 puts "iyi-bot, #{options.model}. An empty line or Ctrl-C ends."
@@ -47,3 +65,4 @@ while true
   answer(agent, line.strip)
   puts "(#{agent.usage.input} tokens in, #{agent.usage.cached} of them cached, #{agent.usage.output} out)"
 end
+server.close if server

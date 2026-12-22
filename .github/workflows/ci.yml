@@ -20,18 +20,8 @@ jobs:
         os: [ubuntu-24.04, windows-2025, macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: iyi-bot
     steps:
       - uses: actions/checkout@v7
-        with:
-          path: iyi-bot
-      # iyi.mod takes iygent from the directory beside this one until it has a release.
-      - uses: actions/checkout@v7
-        with:
-          repository: Tuntii/iygent
-          path: iygent
       # The installers download without retrying, and GitHub answers a 5xx now and then.
       - name: Install iyi (Windows)
         if: runner.os == 'Windows'
@@ -62,7 +52,8 @@ jobs:
       - name: Format
         if: runner.os == 'Linux'
         run: iyi fmt --check .
+      # Before the tests: they run in parallel and must not all fetch iygent at once.
+      - name: Build
+        run: iyi build --release iyi_bot.iyi -o ${{ runner.os == 'Windows' && 'iyi-bot.exe' || 'iyi-bot' }}
       - name: Test
         run: iyi test test
-      - name: Release build
-        run: iyi build --release iyi_bot.iyi -o ${{ runner.os == 'Windows' && 'iyi-bot.exe' || 'iyi-bot' }}
