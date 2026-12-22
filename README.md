@@ -11,8 +11,6 @@ iyi-bot                                a conversation
 
 ## Build
 
-Clone `iygent` next to this repository, then:
-
 ```
 iyi build --release iyi_bot.iyi -o iyi-bot
 ```
