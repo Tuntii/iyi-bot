@@ -5,12 +5,14 @@ module iyi_bot/command_line
 import github.com/tuntii/iygent::{Claude, Model, OpenAI}
 
 pub USAGE = <<-TEXT
-Usage: iyi-bot [--model PROVIDER:MODEL] [--yes] [PROMPT]
+Usage: iyi-bot [--model PROVIDER:MODEL] [--mcp URL] [--yes] [PROMPT]
 
 With a PROMPT it does that and ends; without one it is a conversation.
 
   --model PROVIDER:MODEL   claude, openai or openrouter, then the model's name.
                            Default: $IYI_BOT_MODEL, else claude:claude-opus-5-6
+  --mcp URL                also use the tools of this MCP server (Streamable HTTP); its Bearer
+                           token, if it wants one, is $IYI_BOT_MCP_TOKEN
   --yes                    run every command and change every file without asking
   --help                   print this text
 
@@ -19,17 +21,19 @@ TEXT
 
 pub struct Options
   getter model : String
+  getter mcp : String?
   getter yes : Bool
   getter help : Bool
   getter prompt : String
 
-  def initialize(@model : String, @yes : Bool, @help : Bool, @prompt : String)
+  def initialize(@model : String, @mcp : String?, @yes : Bool, @help : Bool, @prompt : String)
   end
 end
 
 # The options, or what is wrong with them.
 pub def parse(args : Array(String), default_model : String?) : Options | Array(String)
   model = default_model.nil? || default_model.empty? ? "claude:claude-opus-5-6" : default_model
+  mcp : String? = nil
   yes = false
   help = false
   words = [] of String
@@ -46,12 +50,16 @@ pub def parse(args : Array(String), default_model : String?) : Options | Array(S
       i = i + 1
       return ["--model needs PROVIDER:MODEL"] if i >= args.size
       model = args[i]
+    elsif arg == "--mcp"
+      i = i + 1
+      mcp = args[i]?
+      return ["--mcp needs an address that starts with http:// or https://"] unless mcp && (mcp.starts_with?("http://") || mcp.starts_with?("https://"))
     else
       return ["unknown option #{arg}"]
     end
     i = i + 1
   end
-  Options.new(model, yes, help, words.join(" "))
+  Options.new(model, mcp, yes, help, words.join(" "))
 end
 
 # `claude:claude-opus-5-6` as a model, or what is wrong with it.

@@ -8,7 +8,7 @@ import std/file_utils::{FileUtils}
 import std/json::{JSON, Any}
 import std/process::{Process}
 import std/time::{Time}
-import github.com/tuntii/iygent::{ToolError}
+import github.com/tuntii/iygent::{ToolError, ToolOutput}
 import iyi_bot/tools::{all, shorten}
 
 def use(name : String, args : Hash(String, String | Int32)) : String
@@ -17,7 +17,11 @@ def use(name : String, args : Hash(String, String | Int32)) : String
   tool = all.find { |one| one.name == name }
   raise "no tool #{name}" if tool.nil?
   result = tool.run(Any.new(fields))
-  result.is_a?(ToolError) ? "error: " + result.message : result
+  case result
+  in String     then result
+  in ToolOutput then result.text
+  in ToolError  then "error: " + result.message
+  end
 end
 
 root = Dir.tempdir + "/iyi-bot-tools-test-#{Process.pid}"

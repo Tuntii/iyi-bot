@@ -19,6 +19,9 @@ full = options(["--yes", "--model", "openrouter:a/b", "fix", "--yes", "it"], "op
 assert_eq full.model, "openrouter:a/b", "the option wins"
 assert full.yes, "yes"
 assert_eq full.prompt, "fix --yes it", "after the first word everything is the prompt"
+assert plain.mcp.nil?, "no server"
+assert_eq options(["--mcp", "http://localhost:3101/mcp", "go"]).mcp, "http://localhost:3101/mcp", "a server"
+assert parse(["--mcp"], nil).is_a?(Array(String)) && parse(["--mcp", "localhost:3101"], nil).is_a?(Array(String)), "not an address"
 assert parse(["--model"], nil).is_a?(Array(String)), "no value"
 assert parse(["--yse"], nil).is_a?(Array(String)), "a mistyped option is not a prompt"
 

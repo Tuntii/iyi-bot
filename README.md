@@ -30,13 +30,24 @@ iyi build --release iyi_bot.iyi -o iyi-bot
 With the default model, a request its safety check declines is answered by another Claude model
 (`fallbacks`). Claude Opus 5.6 needs an organization that allows 30-day data retention.
 
+## More tools
+
+`--mcp URL` adds the tools of an MCP server (Streamable HTTP), for example one that drives a browser:
+
+```
+IYI_BOT_MCP_TOKEN=... iyi-bot --mcp http://localhost:3101/mcp "open the browser and find ..."
+```
+
+If the server answers with screenshots, the model has to be one that sees pictures. Each one stays in the conversation and is paid for
+again each turn, so give it one job at a time.
+
 ## What it asks first
 
-Commands, writes, edits, and reads outside the directory you started it in: `y` once, `a` always for
+Commands, writes, edits, MCP tools, and reads outside the directory you started it in: `y` once, `a` always for
 that tool, anything else no. Helpers ask too. `--yes` turns the questions off.
 
 This is a question and not a sandbox: a command you allow can do whatever you can. What it reads and
-what commands print goes to the provider you chose. Commands do not see the API keys above.
+what commands print goes to the provider you chose. Commands do not see the API keys above or the MCP token.
 
 ## Test
 

@@ -2,11 +2,15 @@
 
 module iyi_bot/bot
 
-import github.com/tuntii/iygent::{Agent, Model, ToolCall}
+import github.com/tuntii/iygent::{Agent, McpServer, Model, ToolCall}
 import iyi_bot/approval::{Guard}
 import iyi_bot/tools::{all}
 
-pub def bot(model : Model, root : String, guard : Guard) : Agent
+# Before the name of every tool from an MCP server, so that none can pass for one of the bot's own,
+# some of which run without asking.
+pub MCP = "mcp_"
+
+pub def bot(model : Model, root : String, guard : Guard, server : McpServer? = nil) : Agent
   shell = {{ flag?(:win32) ? "Windows PowerShell" : "sh" }}
   system = <<-TEXT
   You are iyi-bot, an assistant that works in the user's terminal, in #{root}. The shell is #{shell}.
@@ -17,8 +21,14 @@ pub def bot(model : Model, root : String, guard : Guard) : Agent
   ask = ->(call : ToolCall) : String? { guard.check(call) }
   helper = Agent.new(model, system, all)
   helper.guard = ask
-  delegate = helper.as_tool("delegate", "Gives a task to a helper with your other tools and answers its report. Only for independent parts worth doing side by side: call it once per part, in one turn.")
-  bot = Agent.new(model, system, all + [delegate])
+  delegate = helper.as_tool("delegate", "Gives a task to a helper with your shell and file tools and answers its report. Only for independent parts worth doing side by side: call it once per part, in one turn.")
+  tools = all + [delegate]
+  # Not for the helpers: they work side by side, and a server may have only one screen to share.
+  if server
+    tools = tools + server.tools
+    system = "#{system}\nTools that begin with #{MCP} come from an MCP server, which calls them by the rest of the name. It says of their use:\n#{server.instructions}" unless server.instructions.empty?
+  end
+  bot = Agent.new(model, system, tools)
   bot.guard = ask
   bot
 end
