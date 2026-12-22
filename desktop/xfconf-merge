@@ -1,0 +1,66 @@
+#!/usr/bin/python3
+"""xfconf-merge <ours.xml> <user.xml>
+
+Merges the properties from our xfconf file into the user's file without touching the user's other
+settings (the desktop persists; overwriting the whole file on every boot was wiping the user's window settings).
+If the user file is missing or broken, ours is copied. `--self-test` runs while the image is built.
+"""
+import os
+import shutil
+import sys
+import tempfile
+import xml.etree.ElementTree as ET
+
+
+def merge(dst, src):
+    for p in src.findall('property'):
+        q = next((c for c in dst.findall('property') if c.get('name') == p.get('name')), None)
+        if q is None:
+            dst.append(p)
+            continue
+        if p.get('type') != 'empty':
+            q.set('type', p.get('type'))
+            q.set('value', p.get('value'))
+        merge(q, p)
+
+
+def merge_files(ours, user):
+    try:
+        tree = ET.parse(user)
+    except (FileNotFoundError, ET.ParseError):
+        shutil.copy(ours, user)
+        return
+    merge(tree.getroot(), ET.parse(ours).getroot())
+    tree.write(user, encoding='UTF-8', xml_declaration=True)
+
+
+def self_test():
+    d = tempfile.mkdtemp()
+    ours, user = os.path.join(d, 'o.xml'), os.path.join(d, 'u.xml')
+    open(ours, 'w').write('<channel name="xfwm4" version="1.0"><property name="general" type="empty">'
+                          '<property name="use_compositing" type="bool" value="false"/>'
+                          '<property name="workspace_count" type="int" value="1"/></property></channel>')
+    open(user, 'w').write('<channel name="xfwm4" version="1.0"><property name="general" type="empty">'
+                          '<property name="theme" type="string" value="UserTheme"/>'
+                          '<property name="use_compositing" type="bool" value="true"/></property></channel>')
+    merge_files(ours, user)
+    g = ET.parse(user).getroot().find('property')
+    vals = {p.get('name'): p.get('value') for p in g.findall('property')}
+    assert vals == {'theme': 'UserTheme', 'use_compositing': 'false', 'workspace_count': '1'}, vals
+    os.remove(user)
+    merge_files(ours, user)  # copied when missing
+    assert ET.parse(user).getroot().get('name') == 'xfwm4'
+    open(user, 'w').write('<broken')
+    merge_files(ours, user)  # and when broken
+    assert ET.parse(user).getroot().get('name') == 'xfwm4'
+    shutil.rmtree(d)
+    print('self-test ok')
+
+
+if __name__ == '__main__':
+    if sys.argv[1:] == ['--self-test']:
+        self_test()
+    elif len(sys.argv) == 3:
+        merge_files(sys.argv[1], sys.argv[2])
+    else:
+        sys.exit('usage: xfconf-merge <ours.xml> <user.xml> | --self-test')

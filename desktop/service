@@ -1,0 +1,11 @@
+#!/bin/bash
+# The keys come from a file under /root and not from the container's environment, which the desktop's
+# user, and so every command the model runs, can read.
+if [ ! -s /etc/nginx/.htpasswd ]; then
+  echo "iyi-bot: PASSWORD is not set, so anyone could use it; not starting" >&2
+  exec sleep infinity
+fi
+set -a
+[ -f /root/iyi-bot.env ] && . <(tr -d '\r' < /root/iyi-bot.env)
+set +a
+exec /usr/local/bin/iyi-bot --serve

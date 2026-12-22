@@ -1,0 +1,9 @@
+#!/usr/bin/with-contenv bash
+# Before the session starts, puts our quiet-desktop settings into the user's own, which win over /etc/xdg.
+# As the user: /config is theirs, and root must not follow a link they left there.
+exec s6-setuidgid abc bash -c '
+  d=/config/.config/xfce4/xfconf/xfce-perchannel-xml
+  mkdir -p "$d"
+  for f in xfwm4 xfce4-notifyd xfce4-screensaver xfce4-power-manager; do
+    xfconf-merge /etc/xdg/xfce4/xfconf/xfce-perchannel-xml/$f.xml "$d/$f.xml"
+  done'

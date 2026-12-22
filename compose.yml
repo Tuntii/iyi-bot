@@ -1,0 +1,30 @@
+services:
+  iyi-bot:
+    build: .
+    container_name: iyi-bot
+    platform: linux/amd64
+    environment:
+      CUSTOM_USER: ${CUSTOM_USER:-iyi}
+      PASSWORD: ${PASSWORD:?set PASSWORD in .env}
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      TZ: ${TZ:-Etc/UTC}
+    volumes:
+      - home:/config
+      # The API keys, where only root in the container can read them.
+      - ./.env:/root/iyi-bot.env:ro
+    ports:
+      - "127.0.0.1:${PORT:-3000}:3000"
+    shm_size: 1gb
+    # Docker's default profile plus the namespaces Chrome's own sandbox needs.
+    security_opt:
+      - seccomp=desktop/seccomp.json
+    mem_limit: 4g
+    cpus: 2
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: "3"}
+
+volumes:
+  home:

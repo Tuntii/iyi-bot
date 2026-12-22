@@ -1,0 +1,11 @@
+#!/bin/bash
+# Every start of Chrome (menu, default browser, iyi-bot) comes here, so that the person and the bot
+# share one Chrome with one set of sign-ins, and its debug port is always open.
+profile=/config/chrome-profile
+# A new container has another host name: Chrome then takes its own old lock for another machine's and
+# does not start. Only 1 means that no Chrome runs; the brackets keep pgrep from finding this script.
+pgrep -f -- "--user-data-dir=/config/[c]hrome-profile" >/dev/null
+[ $? -eq 1 ] && rm -f $profile/SingletonLock $profile/SingletonCookie $profile/SingletonSocket
+exec /opt/google/chrome/google-chrome --user-data-dir=$profile \
+  --remote-debugging-port=9222 --remote-debugging-address=127.0.0.1 \
+  --no-first-run --no-default-browser-check "$@"

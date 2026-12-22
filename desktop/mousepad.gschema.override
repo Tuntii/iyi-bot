@@ -1,0 +1,3 @@
+# On the agent desktop Mousepad must not ask "restore the previous session?" (it always asked after a container restart)
+[org.xfce.mousepad.preferences.file]
+session-restore='never'

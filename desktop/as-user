@@ -1,0 +1,6 @@
+#!/bin/bash
+# as-user COMMAND [ARG...]: runs it as the desktop's user, in its home, with none of iyi-bot's own
+# environment. iyi-bot is root and holds the API keys; everything the model asks for goes through here.
+cd /config || exit 1
+exec env -i HOME=/config USER=abc LOGNAME=abc SHELL=/bin/bash LANG=en_US.UTF-8 DISPLAY=:1 \
+  XDG_RUNTIME_DIR=/config/.XDG PATH=/usr/local/bin:/usr/bin:/bin /command/s6-setuidgid abc "$@"

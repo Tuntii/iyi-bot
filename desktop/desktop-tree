@@ -1,0 +1,159 @@
+#!/usr/bin/python3
+"""desktop-tree: accessibility tree of the active desktop window, and actions by path.
+
+  desktop-tree tree
+      stdout JSON: {"window", "app", "nodes": [{path, role, name, value, states, x, y, w, h, actions}], "more"}
+  desktop-tree act --window <title> <path> click|focus|set_text [text]
+
+Errors: stderr + exit 1. The AT-SPI bus is found via DISPLAY (AT_SPI_BUS on the root window).
+"""
+import json
+import subprocess
+import sys
+import time
+
+import pyatspi
+
+MAX_NODES = 400
+TIME_LIMIT = 8.0
+DEADLINE = time.monotonic() + TIME_LIMIT  # includes the window search: a hung app must not run into the agent's 15 s cap
+BIG_CONTAINER = 100  # do not descend into nodes with millions of children, like a Calc sheet
+CLICK_ACTIONS = ('click', 'press', 'push', 'jump', 'toggle', 'open')  # same as CLICKS in iyi_bot/trees.iyi
+KEEP_STATES = ('focused', 'checked', 'selected', 'expanded', 'pressed', 'indeterminate', 'editable')
+
+
+def fail(msg):
+    print(msg, file=sys.stderr)
+    sys.exit(1)
+
+
+def active_window():
+    # match X's active window by title so unnamed "active" windows such as xfwm4 do not mislead
+    try:
+        title = subprocess.run(['xdotool', 'getactivewindow', 'getwindowname'], capture_output=True,
+                               text=True, timeout=5).stdout.strip()
+    except Exception:
+        title = ''
+    fallback = None
+    for app in pyatspi.Registry.getDesktop(0):
+        if time.monotonic() > DEADLINE:
+            fail(f"desktop apps did not answer within {TIME_LIMIT:.0f} s; work from screenshots")
+        if app is None:
+            continue
+        try:
+            for w in app:
+                if w is None or not w.name:
+                    continue
+                if w.name == title:
+                    return app, w
+                if fallback is None and w.getState().contains(pyatspi.STATE_ACTIVE):
+                    fallback = (app, w)
+        except Exception:
+            continue
+    if fallback:
+        return fallback
+    fail(f'active window ("{title}") is not in the accessibility tree; the app may not support AT-SPI, work from screenshots')
+
+
+def node(acc, path):
+    st = acc.getState()
+    states = [s for s in KEEP_STATES if st.contains(getattr(pyatspi, 'STATE_' + s.upper()))]
+    if not st.contains(pyatspi.STATE_ENABLED):
+        states.append('disabled')
+    value = ''
+    try:
+        t = acc.queryText()
+        value = t.getText(0, min(t.characterCount, 200))
+    except NotImplementedError:
+        pass
+    try:
+        value = value or str(acc.queryValue().currentValue)
+    except NotImplementedError:
+        pass
+    actions = []
+    try:
+        a = acc.queryAction()
+        actions = [a.getName(i) for i in range(a.nActions)]
+    except NotImplementedError:
+        pass
+    x = y = w = h = 0
+    try:
+        x, y, w, h = acc.queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
+    except NotImplementedError:
+        pass
+    return {'path': path, 'role': acc.getRoleName(), 'name': acc.name or '', 'value': value,
+            'states': states, 'x': x, 'y': y, 'w': w, 'h': h, 'actions': actions,
+            'children': acc.childCount}
+
+
+def tree():
+    app, win = active_window()
+    nodes, more = [], 0
+
+    stack = [(win, '')]
+    while stack:
+        acc, path = stack.pop()
+        if time.monotonic() > DEADLINE:
+            more = -1
+            break
+        try:
+            if path and not acc.getState().contains(pyatspi.STATE_SHOWING):
+                continue
+            n = node(acc, path)
+        except Exception:
+            continue
+        if path and (n['name'] or n['value'] or n['actions'] or 'editable' in n['states']):
+            if len(nodes) < MAX_NODES:
+                nodes.append(n)
+            else:
+                more += 1
+        if n['children'] > BIG_CONTAINER and path:
+            continue
+        for i in reversed(range(n['children'])):  # depth first, in document order
+            c = acc.getChildAtIndex(i)
+            if c is not None:
+                stack.append((c, f'{path}.{i}' if path else str(i)))
+    for n in nodes:
+        del n['children']
+    print(json.dumps({'window': win.name or '', 'app': app.name or '', 'nodes': nodes, 'more': more},
+                     ensure_ascii=False))
+
+
+def act(args):
+    if len(args) < 4 or args[0] != '--window':
+        fail('usage: desktop-tree act --window <title> <path> click|focus|set_text [text]')
+    title, path, op = args[1], args[2], args[3]
+    _, win = active_window()
+    if (win.name or '') != title:
+        fail(f'window changed (expected "{title}", now "{win.name}"); get the tree first')
+    acc = win
+    for i in path.split('.'):
+        acc = acc.getChildAtIndex(int(i)) if acc is not None and i.isdigit() else None
+    if acc is None:
+        fail(f'{path} not found; get the tree first')
+    try:
+        if op == 'click':
+            # "activate" (like Enter in a text field) is not a click; the agent clicks it with the pointer
+            a = acc.queryAction()
+            names = [a.getName(i) for i in range(a.nActions)]
+            idx = next((i for i, n in enumerate(names) if n in CLICK_ACTIONS), None)
+            if idx is None:
+                fail(f'this item has no click action ({", ".join(names) or "no actions"})')
+            a.doAction(idx)
+        elif op == 'focus':
+            acc.queryComponent().grabFocus()
+        elif op == 'set_text':
+            acc.queryEditableText().setTextContents(args[4] if len(args) > 4 else '')
+        else:
+            fail(f'unknown action: {op}')
+    except NotImplementedError:
+        fail(f'{acc.getRoleName()} item does not support {op}')
+
+
+if __name__ == '__main__':
+    if sys.argv[1:2] == ['tree']:
+        tree()
+    elif sys.argv[1:2] == ['act']:
+        act(sys.argv[2:])
+    else:
+        fail('usage: desktop-tree tree | act --window <title> <path> click|focus|set_text [text]')

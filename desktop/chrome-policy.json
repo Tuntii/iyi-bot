@@ -1,0 +1,11 @@
+{
+  "PasswordManagerEnabled": false,
+  "TranslateEnabled": false,
+  "MetricsReportingEnabled": false,
+  "PromotionalTabsEnabled": false,
+  "DefaultBrowserSettingEnabled": false,
+  "BrowserSignin": 0,
+  "SyncDisabled": true,
+  "AutofillAddressEnabled": false,
+  "AutofillCreditCardEnabled": false
+}
