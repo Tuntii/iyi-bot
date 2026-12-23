@@ -1,5 +1,5 @@
 # Asks the person at the terminal before the bot runs a command, changes a file, or reads one
-# outside the directory it was started in.
+# that is outside the directory it was started in or may hold a secret.
 
 module iyi_bot/approval
 
@@ -35,6 +35,39 @@ pub def inside?(path : String, root : String) : Bool
   !File.exists?(full) || under?(File.real_path(full), File.real_path(root))
 end
 
+# How the files that hold keys end, and the words that name them in a file that is not code.
+KEY_ENDINGS  = [".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".kdbx", ".ppk", ".gpg", ".env", ".ovpn", ".tfstate", ".tfvars"]
+KEY_WORDS    = ["secret", "credential", "passw", "token", "apikey", "api_key", "api-key", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"]
+TEXT_ENDINGS = ["", ".txt", ".json", ".yml", ".yaml", ".toml", ".ini", ".cfg", ".conf", ".xml", ".csv", ".properties", ".bak"]
+
+# Whether *path* is a file of the work in *root* and nothing more: inside it, not hidden, and not
+# named as keys are. Started in the home directory or above it, no file is: everything the person
+# has is in there.
+pub def ordinary?(path : String, root : String, home : String) : Bool
+  return false if home.empty? || under?(home, root) || !inside?(path, root)
+  return false if File.exists?(home) && under?(File.real_path(home), File.real_path(root))
+  full = Path.new(path).expand(root).normalize.to_s
+  return false if secret?(full, root)
+  !File.exists?(full) || !secret?(File.real_path(full), File.real_path(root))
+end
+
+private def secret?(full : String, root : String) : Bool
+  way = Path.new(full).relative_to?(root)
+  way.nil? || way.parts.any? { |part| secret_name?(part) }
+end
+
+private def secret_name?(part : String) : Bool
+  return false if part == "."
+  # Windows opens `a.pem`, `a.pem.` and `a.pem::$DATA` as one file.
+  name = part.downcase.split(':')[0].rstrip(". ")
+  return true if part.starts_with?(".") || KEY_ENDINGS.any? { |ending| name.ends_with?(ending) }
+  TEXT_ENDINGS.includes?(Path.new(name).extension) && KEY_WORDS.any? { |word| name.includes?(word) }
+end
+
+private def home_directory : String
+  Program.env({{ flag?(:win32) ? "USERPROFILE" : "HOME" }}) || ""
+end
+
 private def under?(full : String, root : String) : Bool
   way = Path.new(full).relative_to?(root)
   !way.nil? && way.parts[0]? != ".."
@@ -45,32 +78,37 @@ pub class Guard
   @root : String
   @show : Proc(String, Nil)
   @answer : Proc(String?)
+  @home : String
   @always : Array(String) = [] of String
 
   # *show* prints a line, *answer* reads one, nil when there is nobody to ask.
-  def initialize(@yes : Bool, @root : String, @show : Proc(String, Nil), @answer : Proc(String?))
+  def initialize(@yes : Bool, @root : String, @show : Proc(String, Nil), @answer : Proc(String?), @home : String = home_directory)
   end
 
   # nil to let *call* run, or what to tell the model instead.
   def check(call : ToolCall) : String?
     @show.call("\n[#{visible(call.name)}] #{visible(describe(call))}")
-    return nil if @yes || free?(call) || @always.includes?(call.name)
-    @show.call("Allow? y = yes, n = no, a = always allow #{visible(call.name)}")
-    case (@answer.call || "").strip
-    when "y", "Y" then nil
-    when "a", "A"
+    return nil if @yes
+    # "Always" is said of the work here, so any other file is asked about each time.
+    plain = plain?(call)
+    return nil if plain && (FREE.includes?(call.name) || @always.includes?(call.name))
+    @show.call("Allow? y = yes, n = no" + (plain ? ", a = always allow #{visible(call.name)}" : ""))
+    answer = (@answer.call || "").strip.downcase
+    return nil if answer == "y"
+    if plain && answer == "a"
       @always << call.name
-      nil
-    else "the user did not allow this; ask what they want instead of trying another way"
+      return nil
     end
+    "the user did not allow this; ask what they want instead of trying another way"
   end
 
   # Handing work to a helper changes nothing by itself: the helper's own calls come through here.
-  private def free?(call : ToolCall) : Bool
-    return true if call.name == "delegate"
-    return false unless call.name == "read_file"
+  FREE = ["delegate", "read_file"]
+
+  private def plain?(call : ToolCall) : Bool
+    return true unless ["read_file", "write_file", "edit_file"].includes?(call.name)
     path = field(call, "path")
-    path.nil? ? true : inside?(path, @root)
+    path.nil? || ordinary?(path, @root, @home)
   end
 
   private def field(call : ToolCall, name : String) : String?

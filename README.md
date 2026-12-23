@@ -41,11 +41,15 @@ again each turn, so give it one job at a time.
 
 ## What it asks first
 
-Commands, writes, edits, MCP tools, and reads outside the directory you started it in: `y` once, `a` always for
-that tool, anything else no. Helpers ask too. `--yes` turns the questions off.
+Commands, writes, edits and MCP tools: `y` once, `a` always for that tool, anything else no. Reads run
+without a question in the directory you started it in, except for hidden files and folders (`.env`,
+`.git`) and files named like keys, tokens or passwords. Those, and every file outside, are asked about each
+time, for writes and edits too, even after `a`. Started in your home directory, it asks about every file.
+Helpers ask too. `--yes` turns all the questions off.
 
-This is a question and not a sandbox: a command you allow can do whatever you can. What it reads and
-what commands print goes to the provider you chose. Commands do not see the API keys above or the MCP token.
+This is a question and not a sandbox: a secret in a file with an ordinary name is read like any other,
+and a command you allow can do whatever you can. What it reads and what commands print goes to the
+provider you chose. The API keys above and the MCP token are left out of the environment of the commands it starts.
 
 ## Test
 
