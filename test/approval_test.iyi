@@ -6,9 +6,9 @@ import std/dir::{Dir}
 import std/file::{File}
 import std/file_utils::{FileUtils}
 import std/json::{JSON}
-import std/process::{Process}
+import std/process::{Process, ProcessResult}
 import github.com/tuntii/iygent::{ToolCall}
-import iyi_bot/approval::{Guard, inside?, visible}
+import iyi_bot/approval::{Guard, inside?, ordinary?, visible}
 
 root = Dir.tempdir + "/iyi-bot-guard-test-#{Process.pid}"
 Dir.mkdir(root)
@@ -51,6 +51,64 @@ assert !inside?("//server/share/a.txt", work), "another machine"
   assert !inside?("inner", work), "a link that leads out"
   assert !inside?("../outer", work), "a path outside is not followed to see where it leads"
 {% end %}
+
+# Files that may hold a secret are asked about each time, even in the directory and after "always".
+# Every one of them is made here.
+home = root + "/home"
+job = home + "/job"
+Dir.mkdir_p(job + "/.git")
+Dir.mkdir_p(job + "/secrets")
+Dir.mkdir_p(home + "/.ssh")
+kept = [".env", ".env.local", ".git/config", "deploy.pem", "SERVER.KEY", "prod.env", "token.txt", "credentials.json", "id_ed25519", "secrets/db.yaml"]
+free = ["main.iyi", "tokenizer.iyi", "password_test.iyi", "notes.txt", "package.json"]
+(kept + free).each { |name| File.write(job + "/" + name, "made up") }
+File.write(home + "/.ssh/id_ed25519", "made up")
+File.write(home + "/plain.txt", "made up")
+
+kept.each { |name| assert !ordinary?(name, job, home), "#{name} may hold a secret" }
+free.each { |name| assert ordinary?(name, job, home), "#{name} is work" }
+assert !ordinary?(".env.new", job, home), "nor is one not made yet"
+assert !ordinary?("x/../.env", job, home), "a way round through .."
+assert !ordinary?("../.ssh/id_ed25519", job, home), "a way out through .."
+assert !ordinary?(home + "/.ssh/id_ed25519", job, home), "the full path"
+assert !ordinary?("plain.txt", home, home), "started at home, every file is asked about"
+assert !ordinary?("home/plain.txt", root, home), "above it too"
+assert !ordinary?("main.iyi", job, ""), "and where home is not known"
+
+# A link with an ordinary name, to a secret inside and to a directory outside.
+{% if flag?(:win32) %}
+  ["deploy.pem.", "deploy.pem::$DATA", ".env::$DATA"].each { |name| assert !ordinary?(name, job, home), "#{name} is the same file" }
+  assert !ordinary?("DEPLOY~1.PEM", job, home), "a short name"
+  assert !ordinary?("ENV~1", job, home), "a short name without its dot" if File.exists?(job + "/ENV~1")
+  made = Process.run("cmd.exe", ["/c", "mklink", "/J", (job + "/docs").gsub("/", "\\"), (home + "/.ssh").gsub("/", "\\")])
+  assert made.is_a?(ProcessResult) && made.success?, "a junction"
+{% else %}
+  File.symlink(job + "/.env", job + "/readme.txt")
+  assert !ordinary?("readme.txt", job, home), "a link to a secret inside"
+  File.symlink(home + "/.ssh", job + "/docs")
+{% end %}
+assert !ordinary?("docs/id_ed25519", job, home), "a directory that is a link out"
+File.write(home + "/.ssh/readme", "made up")
+assert File.exists?(job + "/docs/readme"), "the link works"
+assert !ordinary?("docs/readme", job, home), "whatever the file in it is called"
+
+asked = 0
+reply = "a"
+careful = Guard.new(false, job, ->(line : String) : Nil { shown << line; nil }, -> : String? { asked = asked + 1; reply }, home)
+try = ->(name : String, path : String) : String? { careful.check(ToolCall.new("1", name, %({"path":#{JSON.to_json(path)},"content":"y","old":"m","new_text":"n"}))) }
+assert try.call("read_file", "main.iyi").nil?, "work is read freely"
+assert_eq asked, 0, "without a question"
+assert try.call("write_file", "main.iyi").nil?, "always, for writes"
+assert try.call("write_file", "notes.txt").nil?, "holds"
+assert_eq asked, 1, "so it is asked once"
+["read_file", "write_file", "edit_file"].each { |name| assert !try.call(name, ".env").nil?, "#{name}: always is not an answer for a secret" }
+assert !shown[shown.size - 1].includes?("always"), "and is not offered"
+assert !try.call("write_file", "../plain.txt").nil?, "nor outside"
+assert_eq asked, 5, "each was asked"
+reply = "y"
+assert try.call("read_file", ".env").nil?, "once, when the person says so"
+reply = "n"
+assert !try.call("read_file", ".env").nil?, "and asked again"
 
 check.call("shell", %({"command":"rm x\\u001b[2K\\rls\\u202e"}))
 last = shown[shown.size - 1]
